@@ -170,6 +170,7 @@ main .wrap{padding-block:14px 120px;display:flex;flex-direction:column;gap:14px}
 .grp-h{font-size:13px;font-weight:700;color:var(--sky-deep);display:flex;justify-content:space-between}
 .tcard{display:flex;flex-direction:column;gap:6px;align-items:flex-start;border:1px solid var(--sky-line);border-radius:12px;padding:10px 12px}
 .tc-h{display:flex;align-items:center;gap:8px;width:100%;min-width:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}
+.alt.altmirror{position:absolute;left:-9999px;top:0;visibility:hidden;height:auto;min-height:0;overflow:visible;padding:0;border:0;white-space:pre-wrap;background:none}
 .tcard.lifted{position:relative;z-index:3;background:var(--card);border-color:var(--sky);box-shadow:0 12px 28px rgba(22,119,176,.3);transform:scale(1.02);will-change:transform}
 .tcard.lifted .alt{pointer-events:none}
 .tc-h b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -437,10 +438,15 @@ function venueStats() {
   return [...m.values()];
 }
 // ALT用の行数（全角22文字＝1行、半角は0.5文字で計算）
-const ALT_COLS = 22;
+// 行数は、入力欄と同じ幅・同じ文字で見えない場所に実際に並べて数える
+// （絵文字・記号・半角文字・行頭に来られない文字などがあっても、画面の折り返しと一致させるため）
+let altMirror = null;
 function altLines(t) {
   if (!t) return 0;
-  return t.split('\n').reduce((n, p) => { let w = 0; for (const ch of p) w += /[\x20-\x7e｡-ﾟ]/.test(ch) ? 0.5 : 1; return n + Math.max(1, Math.ceil(w / ALT_COLS)); }, 0);
+  if (!altMirror) { altMirror = document.createElement('div'); altMirror.className = 'alt altmirror'; altMirror.setAttribute('aria-hidden', 'true'); document.body.appendChild(altMirror); }
+  altMirror.textContent = t.endsWith('\n') ? t + '\u200b' : t;
+  const lh = parseFloat(getComputedStyle(altMirror).lineHeight) || 1;
+  return Math.max(1, Math.round(altMirror.scrollHeight / lh));
 }
 
 // アイコン：画像があれば画像、なければ頭文字（色は名前ごとに固定）
@@ -1136,7 +1142,11 @@ function fitVenueChips() {
   }
 }
 window.addEventListener('resize', fitVenueChips);
-document.fonts?.ready.then(fitVenueChips);
+document.fonts?.ready.then(() => {
+  fitVenueChips();
+  // 文字の読み込みが終わったら行数を数え直す（入力中は邪魔しない）
+  if (tab === 'input' && inp.step === 'thanks' && document.activeElement?.tagName !== 'TEXTAREA') renderInput();
+});
 
 // ===== 設定 =====
 function renderSettings() {
