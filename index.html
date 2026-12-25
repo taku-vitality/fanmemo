@@ -171,6 +171,8 @@ main .wrap{padding-block:14px 120px;display:flex;flex-direction:column;gap:14px}
 .tcard{display:flex;flex-direction:column;gap:6px;align-items:flex-start;border:1px solid var(--sky-line);border-radius:12px;padding:10px 12px}
 .tc-h{display:flex;align-items:center;gap:8px;width:100%;min-width:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}
 .alt.altmirror{position:absolute;left:-9999px;top:0;visibility:hidden;height:auto;min-height:0;overflow:visible;padding:0;border:0;white-space:pre-wrap;background:none}
+.movebox{display:flex;flex-direction:column;gap:8px;background:var(--sky-soft);border-radius:10px;padding:10px 12px}
+.movebox b{color:var(--sky-deep);font-variant-numeric:tabular-nums}
 .tcard.lifted{position:relative;z-index:3;background:var(--card);border-color:var(--sky);box-shadow:0 12px 28px rgba(22,119,176,.3);transform:scale(1.02);will-change:transform}
 .tcard.lifted .alt{pointer-events:none}
 .tc-h b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -619,7 +621,7 @@ function renderDetail() {
   on('dsave', 'click', () => { c.name = dEdit.name.trim(); c.tags = dEdit.tags; c.note = dEdit.note.trim(); dEdit = null; save(); renderDetail(); toast('保存しました'); });
   onAll('.openday', b => { tab = 'events'; evDetail = b.dataset.d; evCopy.copyUnit = null; detail = null; render(); window.scrollTo(0, 0); });
 }
-function goInput(date) { tab = 'input'; detail = null; Object.assign(inp, { date, sid: null, ed: blankEd(), venueOpen: false, openSet: new Set(), copyUnit: null, confirmDel: false, fromView: false, step: null }); }
+function goInput(date) { tab = 'input'; detail = null; Object.assign(inp, { date, sid: null, ed: blankEd(), venueOpen: false, openSet: new Set(), copyUnit: null, confirmDel: false, fromView: false, step: null, moveTo: null }); }
 
 // ===== イベント一覧 =====
 const entryText = e => KINDS[e.kind].count ? (CHEKI_KINDS.includes(e.kind) ? `${e.count}枚` : `${KINDS[e.kind].label} ${e.count}${KINDS[e.kind].unit}`) : KINDS[e.kind].status;
@@ -786,6 +788,15 @@ function renderInput() {
   if (step === 'event') body = `
     <div class="card">
       <div class="frow"><span class="lbl">日付</span><input class="field sm" type="date" id="date" value="${inp.date}"></div>
+      ${inp.moveTo ? (() => {
+        const to = inp.moveTo, toHas = daySessions(to).some(x => db.entries.some(e => e.sid === x.id));
+        return `<div class="movebox">
+          <b>${fmtW(inp.date)} → ${fmtW(to)}</b>
+          ${toHas ? `<div class="hint">${fmt(to)}にはすでに記録があります。移動すると同じ日の公演としてまとめます。</div>` : ''}
+          <button class="primary" id="moveall">この日の記録を${fmt(to)}に移動</button>
+          ${ss.length > 1 ? `<button class="ghost" id="moveone">${esc(sessName(s))}だけ移動</button>` : ''}
+          <div class="inline"><button class="ghost" id="opennew" style="flex:1;white-space:nowrap">${fmt(to)}を別に開く</button><button class="ghost" id="movecancel" style="flex:1">やめる</button></div>
+        </div>`; })() : ''}
       ${inp.date === today ? '' : `<div class="hint">${fmtW(inp.date)}を開いています <button class="link" id="totoday">今日に戻す</button></div>`}
       ${sample ? `<button class="link" id="sampleday" style="align-self:flex-start">サンプル：2公演の日を見る</button>` : ''}
     </div>
@@ -834,7 +845,16 @@ function renderInput() {
   on('showtags', 'click', () => { inp.ed.showTags = true; renderInput(); });
   // --- イベント ---
   on('toview', 'click', () => { const d = inp.date; tab = 'events'; evDetail = daySessions(d).length ? d : null; evCopy.copyUnit = null; render(); window.scrollTo(0, 0); });
-  on('date', 'change', e => { if (!e.target.value) return; goInput(e.target.value); inp.step = 'event'; renderInput(); });
+  on('date', 'change', e => {
+    const nd = e.target.value; if (!nd || nd === inp.date) return;
+    // 記録のある日なら「この記録の日付を変える」か「別の日を開く」かを選んでもらう
+    if (dayHasEntries) { inp.moveTo = nd; renderInput(); }
+    else { goInput(nd); inp.step = "event"; renderInput(); }
+  });
+  on('moveall', 'click', () => moveSessions(inp.date, inp.moveTo, null));
+  on('moveone', 'click', () => moveSessions(inp.date, inp.moveTo, s.id));
+  on('opennew', 'click', () => { const nd = inp.moveTo; goInput(nd); inp.step = 'event'; renderInput(); });
+  on('movecancel', 'click', () => { inp.moveTo = null; renderInput(); });
   on('totoday', 'click', () => { goInput(today); inp.step = 'event'; renderInput(); });
   on('sampleday', 'click', () => { goInput(daysAgo(2)); renderInput(); });
   onAll('.stab', b => { Object.assign(inp, { sid: b.dataset.id, ed: blankEd(), venueOpen: false, confirmDel: false }); renderInput(); });
@@ -888,6 +908,29 @@ function renderInput() {
   fitVenueChips();
 }
 
+// 公演（その日全部、または1公演だけ）を別の日に移す。お礼文と並び順も一緒に移す
+function moveSessions(from, to, onlySid) {
+  const moving = onlySid ? [sess(onlySid)] : daySessions(from);
+  const ids = new Set(moving.map(x => x.id));
+  const base = Math.max(-1, ...daySessions(to).map(x => x.order));
+  moving.forEach((x, i) => { x.date = to; x.order = base + 1 + i; });
+  // その日にもう出てこない人のお礼文だけ移す（1公演だけ移す場合、もう一方の公演にも来た人のお礼文は元の日に残す）
+  const stay = new Set(db.entries.filter(e => !ids.has(e.sid) && sess(e.sid)?.date === from).map(e => e.cid));
+  const movedCids = new Set(db.entries.filter(e => ids.has(e.sid)).map(e => e.cid));
+  movedCids.forEach(cid => {
+    if (stay.has(cid)) return;
+    const fk = from + '|' + cid, tk = to + '|' + cid, t = db.thanks[fk];
+    if (t === undefined) return;
+    db.thanks[tk] = db.thanks[tk] && db.thanks[tk].trim() && t.trim() ? db.thanks[tk] + '\n' + t : (db.thanks[tk] || '').trim() ? db.thanks[tk] : t;
+    delete db.thanks[fk];
+  });
+  db.orders = db.orders || {};
+  if (!onlySid && db.orders[from]) { db.orders[to] = [...(db.orders[to] || []), ...db.orders[from].filter(c => !(db.orders[to] || []).includes(c))]; delete db.orders[from]; }
+  save();
+  const fv = inp.fromView, sid = moving[0].id;
+  goInput(to); Object.assign(inp, { sid, step: 'event', fromView: fv });
+  renderInput(); toast(`${fmt(to)}に移動しました`);
+}
 function keepFocus(id, e) { if (e.isComposing) return; const pos = e.target.selectionStart; renderInput(); const n = document.getElementById(id); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
 function sugBtn(c, ents) {
   const s = stats(c.id), here = ents.find(e => e.cid === c.id);
