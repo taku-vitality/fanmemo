@@ -1,5 +1,5 @@
 // オフラインでも起動できるよう、アプリ本体とライブラリを端末に保存する
-const CACHE = 'fanmemo-v3';
+const CACHE = 'fanmemo-v4';
 const SHELL = ['./', './index.html', './manifest.json', './firebase-config.js', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -20,7 +20,7 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
-        const res = await Promise.race([fetch(req), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))]);
+        const res = await Promise.race([fetch(req, { cache: 'no-cache' }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))]);
         if (res.ok) cache.put(req, res.clone());
         return res;
       } catch {
